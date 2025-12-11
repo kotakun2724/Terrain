@@ -1,0 +1,42 @@
+# Build artifacts
+build/
+*.o
+
+# Compiled libraries (but keep dependencies/library/)
+*.a
+!dependencies/library/**/*.a
+*.dylib
+!dependencies/library/**/*.dylib
+*.so
+*.dll
+*.exe
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.sublime-project
+*.sublime-workspace
+
+# Backup files
+*.bak
+*~
+
+# Debug files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Compiled binaries
+*.out
+*.app
+
