@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <unordered_map>
 
 IsometricTerrain::IsometricTerrain(sf::RenderWindow* win)
     : window(win),
       terrain(128, 64, 128),
       cameraOffset(600.0f, 300.0f),  // 元サイズ+中央位置調整
-      worldOffset(0, 0) {            // ワールドオフセットを初期化
+      worldOffset(0, 0),            // ワールドオフセットを初期化
+      cachedPerlinNoise(nullptr),
+      cachedPerlinSeed(0xFFFFFFFF) {
 
     // 見本画像の正確な色合い（BlockType enumに合わせたインデックス）
     blockColors = {
@@ -30,6 +33,13 @@ IsometricTerrain::IsometricTerrain(sf::RenderWindow* win)
 
 bool IsometricTerrain::initialize() {
     std::cout << "Initializing isometric terrain renderer..." << std::endl;
+    
+    // 描画オブジェクトの初期化
+    topFaceShape.setPointCount(4);
+    leftFaceShape.setPointCount(4);
+    rightFaceShape.setPointCount(4);
+    shapesInitialized = true;
+    
     return true;
 }
 
@@ -97,67 +107,95 @@ void IsometricTerrain::drawBlock(int x, int y, int z,
                                  TerrainGenerator::BlockType blockType) {
     glm::vec2 isoPos = worldToIsometric(x, y, z);
 
-    // 視界外カリング
+    // 視界外カリング（最適化：早期リターン）
     float w = tileWidth * zoomLevel;
     float h = tileHeight * zoomLevel;
+    float margin = w * 2.0f;  // マージンを大きくして、より積極的にカリング
 
-    if (isoPos.x < -w || isoPos.x > window->getSize().x + w ||
-        isoPos.y < -h * 2 || isoPos.y > window->getSize().y + h) {
+    if (isoPos.x < -margin || isoPos.x > window->getSize().x + margin ||
+        isoPos.y < -margin * 2 || isoPos.y > window->getSize().y + margin * 2) {
         return;  // 画面外なので描画をスキップ
     }
 
-    // ブロックの上面（ダイヤモンド形）
-    sf::ConvexShape topFace(4);
-    topFace.setPoint(0, sf::Vector2f(isoPos.x, isoPos.y));  // 上
-    topFace.setPoint(1,
-                     sf::Vector2f(isoPos.x + w / 2, isoPos.y + h / 2));  // 右
-    topFace.setPoint(2, sf::Vector2f(isoPos.x, isoPos.y + h));           // 下
-    topFace.setPoint(3,
-                     sf::Vector2f(isoPos.x - w / 2, isoPos.y + h / 2));  // 左
-    topFace.setFillColor(getBlockColor(blockType, true));
+    // 描画オブジェクトの再利用（メモリ割り当てを削減）
+    if (shapesInitialized) {
+        // 上面（ダイヤモンド形）
+        topFaceShape.setPoint(0, sf::Vector2f(isoPos.x, isoPos.y));  // 上
+        topFaceShape.setPoint(1, sf::Vector2f(isoPos.x + w / 2, isoPos.y + h / 2));  // 右
+        topFaceShape.setPoint(2, sf::Vector2f(isoPos.x, isoPos.y + h));  // 下
+        topFaceShape.setPoint(3, sf::Vector2f(isoPos.x - w / 2, isoPos.y + h / 2));  // 左
+        topFaceShape.setFillColor(getBlockColor(blockType, true));
 
-    // ブロックの左側面
-    sf::ConvexShape leftFace(4);
-    leftFace.setPoint(
-        0, sf::Vector2f(isoPos.x - w / 2, isoPos.y + h / 2));        // 左上
-    leftFace.setPoint(1, sf::Vector2f(isoPos.x, isoPos.y + h));      // 右上
-    leftFace.setPoint(2, sf::Vector2f(isoPos.x, isoPos.y + h + h));  // 右下
-    leftFace.setPoint(
-        3, sf::Vector2f(isoPos.x - w / 2, isoPos.y + h / 2 + h));  // 左下
-    leftFace.setFillColor(getBlockColor(blockType, false));
+        // 左側面
+        leftFaceShape.setPoint(0, sf::Vector2f(isoPos.x - w / 2, isoPos.y + h / 2));  // 左上
+        leftFaceShape.setPoint(1, sf::Vector2f(isoPos.x, isoPos.y + h));  // 右上
+        leftFaceShape.setPoint(2, sf::Vector2f(isoPos.x, isoPos.y + h + h));  // 右下
+        leftFaceShape.setPoint(3, sf::Vector2f(isoPos.x - w / 2, isoPos.y + h / 2 + h));  // 左下
+        leftFaceShape.setFillColor(getBlockColor(blockType, false));
 
-    // ブロックの右側面
-    sf::ConvexShape rightFace(4);
-    rightFace.setPoint(0, sf::Vector2f(isoPos.x, isoPos.y + h));  // 左上
-    rightFace.setPoint(
-        1, sf::Vector2f(isoPos.x + w / 2, isoPos.y + h / 2));  // 右上
-    rightFace.setPoint(
-        2, sf::Vector2f(isoPos.x + w / 2, isoPos.y + h / 2 + h));     // 右下
-    rightFace.setPoint(3, sf::Vector2f(isoPos.x, isoPos.y + h + h));  // 左下
-    rightFace.setFillColor(getBlockColor(blockType, false));
+        // 右側面
+        rightFaceShape.setPoint(0, sf::Vector2f(isoPos.x, isoPos.y + h));  // 左上
+        rightFaceShape.setPoint(1, sf::Vector2f(isoPos.x + w / 2, isoPos.y + h / 2));  // 右上
+        rightFaceShape.setPoint(2, sf::Vector2f(isoPos.x + w / 2, isoPos.y + h / 2 + h));  // 右下
+        rightFaceShape.setPoint(3, sf::Vector2f(isoPos.x, isoPos.y + h + h));  // 左下
+        rightFaceShape.setFillColor(getBlockColor(blockType, false));
 
-    // 描画順序：左面 → 右面 → 上面
-    window->draw(leftFace);
-    window->draw(rightFace);
-    window->draw(topFace);
+        // 描画順序：左面 → 右面 → 上面
+        window->draw(leftFaceShape);
+        window->draw(rightFaceShape);
+        window->draw(topFaceShape);
+    } else {
+        // フォールバック（初期化前）
+        sf::ConvexShape topFace(4);
+        topFace.setPoint(0, sf::Vector2f(isoPos.x, isoPos.y));
+        topFace.setPoint(1, sf::Vector2f(isoPos.x + w / 2, isoPos.y + h / 2));
+        topFace.setPoint(2, sf::Vector2f(isoPos.x, isoPos.y + h));
+        topFace.setPoint(3, sf::Vector2f(isoPos.x - w / 2, isoPos.y + h / 2));
+        topFace.setFillColor(getBlockColor(blockType, true));
+
+        sf::ConvexShape leftFace(4);
+        leftFace.setPoint(0, sf::Vector2f(isoPos.x - w / 2, isoPos.y + h / 2));
+        leftFace.setPoint(1, sf::Vector2f(isoPos.x, isoPos.y + h));
+        leftFace.setPoint(2, sf::Vector2f(isoPos.x, isoPos.y + h + h));
+        leftFace.setPoint(3, sf::Vector2f(isoPos.x - w / 2, isoPos.y + h / 2 + h));
+        leftFace.setFillColor(getBlockColor(blockType, false));
+
+        sf::ConvexShape rightFace(4);
+        rightFace.setPoint(0, sf::Vector2f(isoPos.x, isoPos.y + h));
+        rightFace.setPoint(1, sf::Vector2f(isoPos.x + w / 2, isoPos.y + h / 2));
+        rightFace.setPoint(2, sf::Vector2f(isoPos.x + w / 2, isoPos.y + h / 2 + h));
+        rightFace.setPoint(3, sf::Vector2f(isoPos.x, isoPos.y + h + h));
+        rightFace.setFillColor(getBlockColor(blockType, false));
+
+        window->draw(leftFace);
+        window->draw(rightFace);
+        window->draw(topFace);
+    }
 }
 
 std::vector<IsometricTerrain::BlockInfo> IsometricTerrain::getSortedBlocks() {
+    if (profiler) profiler->startProfile("getSortedBlocks");
+    
     if (!needsResort && !cachedBlocks.empty()) {
+        if (profiler) profiler->endProfile();
         return cachedBlocks;
     }
 
     cachedBlocks.clear();
-    cachedBlocks.reserve(8192);  // 予想される要素数を予約してメモリ再確保を削減
+    cachedBlocks.reserve(16384);  // より大きな予約でメモリ再確保を削減
 
     // 描画範囲を固定（0-127）にして、ワールドオフセットを適用
     int renderSize = 128;  // 描画するブロック数
     
-    // 視界カリング：画面に表示される範囲のみ処理
-    int startX = std::max(0, static_cast<int>(-cameraOffset.x / (tileWidth * zoomLevel) - 32));
-    int endX = std::min(renderSize, static_cast<int>((window->getSize().x - cameraOffset.x) / (tileWidth * zoomLevel) + 32));
-    int startZ = std::max(0, static_cast<int>(-cameraOffset.y / (tileHeight * zoomLevel) - 32));
-    int endZ = std::min(renderSize, static_cast<int>((window->getSize().y - cameraOffset.y) / (tileHeight * zoomLevel) + 32));
+    // 視界カリング：画面に表示される範囲のみ処理（最適化：より正確な範囲計算）
+    float tileW = tileWidth * zoomLevel;
+    float tileH = tileHeight * zoomLevel;
+    int margin = 16;  // マージンを調整
+    
+    int startX = std::max(0, static_cast<int>((-cameraOffset.x - margin * tileW) / tileW));
+    int endX = std::min(renderSize, static_cast<int>((window->getSize().x - cameraOffset.x + margin * tileW) / tileW));
+    int startZ = std::max(0, static_cast<int>((-cameraOffset.y - margin * tileH) / tileH));
+    int endZ = std::min(renderSize, static_cast<int>((window->getSize().y - cameraOffset.y + margin * tileH) / tileH));
 
     // 描画範囲内のすべてのブロックを処理
     for (int x = startX; x < endX; x++) {
@@ -202,16 +240,24 @@ std::vector<IsometricTerrain::BlockInfo> IsometricTerrain::getSortedBlocks() {
               });
 
     needsResort = false;
+    
+    if (profiler) profiler->endProfile();
     return cachedBlocks;
 }
 
 void IsometricTerrain::render() {
+    if (profiler) profiler->startProfile("render");
+    
     auto blocks = getSortedBlocks();
 
+    if (profiler) profiler->startProfile("drawBlocks");
     // 深度順に描画
     for (const auto& block : blocks) {
         drawBlock(block.x, block.y, block.z, block.type);
     }
+    if (profiler) profiler->endProfile();
+    
+    if (profiler) profiler->endProfile();
 }
 
 void IsometricTerrain::handleInput(float deltaTime) {
@@ -309,19 +355,32 @@ int IsometricTerrain::getBlockAtWorld(int worldX, int worldY, int worldZ) {
         return terrain.getBlock(worldX, worldY, worldZ);
     }
 
-
+    // キャッシュチェック（範囲外ブロックの生成結果をキャッシュ）
+    BlockCacheKey cacheKey{worldX, worldY, worldZ};
+    auto cacheIt = blockCache.find(cacheKey);
+    if (cacheIt != blockCache.end()) {
+        return cacheIt->second;
+    }
 
     // 範囲外の場合はPerlin Noiseで動的生成（元の地形と完全に同じパラメータ）
-    PerlinNoise perlin(terrainParams.seed);
+    // パフォーマンス最適化：PerlinNoiseオブジェクトを再利用
+    if (!cachedPerlinNoise || cachedPerlinSeed != terrainParams.seed) {
+        if (cachedPerlinNoise) {
+            delete cachedPerlinNoise;
+        }
+        cachedPerlinNoise = new PerlinNoise(terrainParams.seed);
+        cachedPerlinSeed = terrainParams.seed;
+    }
+    
     const double scale = terrainParams.noiseScale;
     const int seaLevel = terrain.getHeight() / terrainParams.seaLevelRatio;
 
     // terrain.cppと完全に同じ生成ロジック
-    double continentalNoise = perlin.octaveNoise(
+    double continentalNoise = cachedPerlinNoise->octaveNoise(
         worldX * scale * 0.3, worldZ * scale * 0.3, 0, 2, 0.8);
-    double mountainNoise = perlin.octaveNoise(worldX * scale * 0.8,
+    double mountainNoise = cachedPerlinNoise->octaveNoise(worldX * scale * 0.8,
                                               worldZ * scale * 0.8, 0, 3, 0.6);
-    double detailNoise = perlin.octaveNoise(worldX * scale * 2.0,
+    double detailNoise = cachedPerlinNoise->octaveNoise(worldX * scale * 2.0,
                                             worldZ * scale * 2.0, 0, 2, 0.2);
 
     // なだらかで大きな地形特徴
@@ -333,24 +392,40 @@ int IsometricTerrain::getBlockAtWorld(int worldX, int worldY, int worldZ) {
         std::max(0, std::min(terrain.getHeight() - 1, surfaceHeight));
 
     // ブロックタイプを決定
+    int blockType;
     if (worldY > surfaceHeight) {
         if (worldY <= seaLevel) {
-            return TerrainGenerator::WATER;
+            blockType = TerrainGenerator::WATER;
+        } else {
+            blockType = TerrainGenerator::AIR;
         }
-        return TerrainGenerator::AIR;
     } else if (worldY == surfaceHeight) {
         if (surfaceHeight <= seaLevel) {
-            return TerrainGenerator::SAND;
+            blockType = TerrainGenerator::SAND;
         } else if (surfaceHeight <= seaLevel + 2) {
-            return TerrainGenerator::SAND;
+            blockType = TerrainGenerator::SAND;
         } else if (surfaceHeight <= seaLevel + 25) {
-            return TerrainGenerator::GRASS;
+            blockType = TerrainGenerator::GRASS;
         } else {
-            return TerrainGenerator::SNOW;
+            blockType = TerrainGenerator::SNOW;
         }
     } else {
-        return TerrainGenerator::GRASS;  // 地下
+        blockType = TerrainGenerator::GRASS;  // 地下
     }
+
+    // キャッシュに保存（サイズ制限あり）
+    if (blockCache.size() < CACHE_SIZE_LIMIT) {
+        blockCache[cacheKey] = blockType;
+    } else {
+        // キャッシュが満杯の場合は古いエントリを削除（簡易版：最初の1/4を削除）
+        auto it = blockCache.begin();
+        for (size_t i = 0; i < CACHE_SIZE_LIMIT / 4 && it != blockCache.end(); ++i) {
+            it = blockCache.erase(it);
+        }
+        blockCache[cacheKey] = blockType;
+    }
+
+    return blockType;
 }
 
 // ワールドをスクロール
@@ -359,3 +434,4 @@ void IsometricTerrain::moveWorld(int dx, int dz) {
     worldOffset.y += dz;
     needsResort = true;
 }
+

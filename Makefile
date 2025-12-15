@@ -1,8 +1,8 @@
 # OpenGL + SFML Project Makefile for macOS
 CXX = clang++
 CC = gcc
-CXXFLAGS = -std=c++17 -Wall -Wextra -O2
-CFLAGS = -std=c99 -Wall -Wextra -O2
+CXXFLAGS = -std=c++17 -Wall -Wextra -O3 -march=native -flto
+CFLAGS = -std=c99 -Wall -Wextra -O3 -march=native -flto
 
 # Directories
 SRCDIR = src
@@ -31,6 +31,7 @@ TERRAIN_OBJECTS = $(BUILDDIR)/terrain_demo.o $(BUILDDIR)/terrain.o $(BUILDDIR)/v
 
 ISOMETRIC_SOURCES = $(SRCDIR)/isometric_demo.cpp $(SRCDIR)/terrain.cpp $(SRCDIR)/isometric_terrain.cpp
 ISOMETRIC_OBJECTS = $(BUILDDIR)/isometric_demo.o $(BUILDDIR)/terrain.o $(BUILDDIR)/isometric_terrain.o
+PERFORMANCE_OBJECTS = $(BUILDDIR)/performance_profiler.o
 
 # Target executables
 OPENGL_TARGET = $(BUILDDIR)/opengl_app
@@ -73,6 +74,9 @@ $(BUILDDIR)/isometric_demo.o: $(SRCDIR)/isometric_demo.cpp | $(BUILDDIR)
 # Compile isometric_terrain.cpp
 $(BUILDDIR)/isometric_terrain.o: $(SRCDIR)/isometric_terrain.cpp | $(BUILDDIR)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
+# Compile performance_profiler.h (header-only, but we can create a dummy object if needed)
+# Note: performance_profiler.h is header-only, so no compilation needed
 
 # Compile gl.c
 $(BUILDDIR)/gl.o: $(DEPDIR)/src/gl.c | $(BUILDDIR)

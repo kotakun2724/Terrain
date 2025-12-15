@@ -1,8 +1,10 @@
 #pragma once
 #include <SFML/Graphics.hpp>
 #include <glm/glm.hpp>
+#include <unordered_map>
 #include <vector>
 
+#include "performance_profiler.h"
 #include "terrain.h"
 
 class IsometricTerrain {
@@ -36,6 +38,35 @@ class IsometricTerrain {
     std::vector<BlockInfo> cachedBlocks;
     bool needsResort = true;
 
+    // Perlin Noise計算のキャッシュ（範囲外ブロック生成用）
+    struct BlockCacheKey {
+        int x, y, z;
+        bool operator==(const BlockCacheKey& other) const {
+            return x == other.x && y == other.y && z == other.z;
+        }
+    };
+    struct BlockCacheKeyHash {
+        std::size_t operator()(const BlockCacheKey& k) const {
+            return std::hash<int>()(k.x) ^ (std::hash<int>()(k.y) << 1) ^
+                   (std::hash<int>()(k.z) << 2);
+        }
+    };
+    std::unordered_map<BlockCacheKey, int, BlockCacheKeyHash> blockCache;
+    static constexpr int CACHE_SIZE_LIMIT = 10000;  // キャッシュサイズ制限
+
+    // Perlin Noiseオブジェクトの再利用（メモリリークを防ぐ）
+    PerlinNoise* cachedPerlinNoise = nullptr;
+    unsigned int cachedPerlinSeed = 0xFFFFFFFF;
+
+    // 描画オブジェクトの再利用
+    sf::ConvexShape topFaceShape;
+    sf::ConvexShape leftFaceShape;
+    sf::ConvexShape rightFaceShape;
+    bool shapesInitialized = false;
+
+    // パフォーマンス測定
+    PerformanceProfiler* profiler = nullptr;
+
 
 
     // 地形生成パラメータ
@@ -50,7 +81,12 @@ class IsometricTerrain {
 
    public:
     IsometricTerrain(sf::RenderWindow* win);
-    ~IsometricTerrain() = default;
+    ~IsometricTerrain() {
+        if (cachedPerlinNoise) {
+            delete cachedPerlinNoise;
+            cachedPerlinNoise = nullptr;
+        }
+    }
 
     bool initialize();
     void generateTerrain();
@@ -61,6 +97,8 @@ class IsometricTerrain {
         cameraOffset = offset;
         needsResort = true;
     }
+
+    void setProfiler(PerformanceProfiler* p) { profiler = p; }
 
    private:
     // アイソメトリック座標変換
